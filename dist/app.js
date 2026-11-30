@@ -18,12 +18,82 @@ function sheet(){const names=c.classes.map(x=>x.name).filter(Boolean).join(' / '
 function identity(){return '<div class="pad"><div class="formHead"><div class="iconBox">'+icon('Identity')+'</div><div><div class="kicker">Step 1 of 6</div><h2>Character identity</h2></div></div><p class="sub">Give your adventurer a name and a place in Thereos.</p><hr class="divider"><div class="grid">'+[['name','Character name','e.g. Rowan Ashford','wide'],['player','Player name','Your name',''],['pronouns','Pronouns','e.g. she/her','']].map(([k,l,p,cl])=>'<label class="'+cl+'">'+l+'<input data-prop="'+k+'" value="'+esc(c[k])+'" placeholder="'+p+'"></label>').join('')+'<label class="wide">Character concept<textarea data-prop="concept" placeholder="Who are they, and what brings them to the guild?">'+esc(c.concept||'')+'</textarea></label></div></div>'}
 function builder(){el('editor').replaceChildren();if(!step){el('editor').innerHTML=identity();el('editor').querySelectorAll('[data-prop]').forEach(n=>n.oninput=()=>{c[n.dataset.prop]=n.value;save()})}else{el('editor').append(drawStep(steps[step],c,catalog(),save))}const f=document.createElement('div');f.className='formFoot';f.innerHTML=(step?'<button class="secondary" id="back">Back</button>':'')+'<span class="save" id="saveState">'+(saveOkay?'Saved on this device':'Export to keep changes')+'</span><button class="primary" id="next">'+(step<5?'Continue to '+steps[step+1].toLowerCase():'Save to my characters')+'</button>';el('editor').append(f);if(step)el('back').onclick=()=>go(step-1);el('next').onclick=()=>{if(step<5)go(step+1);else{save();view('Characters')}};sheet()}
 function go(n){step=n;view('Builder')}
-function download(x){const url=URL.createObjectURL(new Blob([JSON.stringify({format:'thereos-folio-v1',character:x},null,2)],{type:'application/json'}));let a=document.createElement('a');a.href=url;a.download=(x.name||'adventurer').replace(/[^\w-]/g,'_')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function download(x){
+  let character=x;
+  if(x.sourceRaw?.archived&&!x.sourceRaw.unavailable){
+    try{const raw=await ddbArchive('get',x.id);if(raw)character={...x,sourceRaw:raw};else toast('Original JSON archive missing; exporting editable folio.');}catch{toast('Original JSON archive unavailable; exporting editable folio.');}
+  }
+  const url=URL.createObjectURL(new Blob([JSON.stringify({format:'thereos-folio-v1',character},null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download=(x.name||'adventurer').replace(/[^\w-]/g,'_')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 function characters(){el('editor').innerHTML='<div class="pad"><div class="kicker">Campaign roster</div><h2>My characters</h2><p class="sub">Folios saved in this browser. Export a copy to move a character between devices.</p><button class="primary" id="new">New character</button><hr class="divider"><div id="rows"></div></div>';el('new').onclick=()=>{c=fresh();save();go(0)};for(const x of roster){const row=document.createElement('div');row.className='listrow';row.innerHTML='<div><b>'+esc(x.name||'Unnamed adventurer')+'</b><small>Level '+esc(x.level)+' · '+esc(x.classes.map(a=>a.name).filter(Boolean).join(' / ')||'Class undecided')+'</small></div><div><button class="secondary">Open</button> <button class="secondary">Export</button></div>';const [open,exp]=row.querySelectorAll('button');open.onclick=()=>{c=x;save();go(0)};exp.onclick=()=>download(x);el('rows').append(row)}}
 function sources(){el('editor').innerHTML='<div class="pad"><div class="kicker">Campaign content</div><h2>Sources</h2><div class="panel"><h3>5etools catalog</h3><p class="sub">Load the 2024 core options, or add a 5etools JSON file from your campaign collection.</p><div class="actions"><button class="primary" id="sync">Refresh catalog</button><label class="secondary">Add 5etools JSON<input type="file" id="brew" multiple accept=".json" hidden></label></div><p role="status" id="syncStatus"></p></div><hr class="divider"><label>Browse available options<input id="search" placeholder="Search by name, type, or source"></label><div id="results"></div></div>';el('syncStatus').textContent=syncText;el('sync').disabled=busy;el('sync').onclick=()=>sync();el('brew').onchange=async e=>{let added=0,errs=[];for(const f of e.target.files)try{const opts=InkImport.catalog(await f.text());if(!opts.length)throw Error('No recognized options');custom.push(...opts);added+=opts.length}catch(err){errs.push(f.name+' — '+err.message)}try{localStorage.setItem('thereos.custom',JSON.stringify(custom))}catch{errs.push('Browser storage full. Options available for this session.')}syncText=added+' options read. '+errs.join(' ');sources()};function results(){const q=el('search').value.toLowerCase();const rows=catalog().filter(x=>[x.kind,x.name,x.source].join(' ').toLowerCase().includes(q));el('results').innerHTML='<p class="muted">'+rows.length+' options'+(rows.length>75?' · Showing the first 75':'')+'</p>'+rows.slice(0,75).map(x=>'<div class="metaRow"><strong>'+esc(x.name)+'</strong><span>'+esc(x.kind+' · '+x.source)+'</span></div>').join('')}el('search').oninput=results;results()}
 async function sync(){if(busy)return;busy=true;syncText='Loading the 2024 catalog…';if(page==='Sources')sources();try{const r=await fetch('/api/catalog');const data=await r.json();if(!r.ok||!Array.isArray(data)||!data.length)throw Error(data.error||'Catalog unavailable');remote=data;syncText='Loaded '+remote.length+' options from 5etools.';try{localStorage.setItem('thereos.remote',JSON.stringify(remote))}catch{syncText+=' Available for this session.'}}catch{syncText='5etools could not be reached. Your existing options are available. Retry or add a JSON file.'}finally{busy=false;if(page==='Sources')sources()}}
 function view(v){page=v;document.querySelectorAll('[data-view]').forEach(n=>n.classList.toggle('active',n.dataset.view===v));el('pageTitle').textContent=v==='Builder'?'Character creator':v==='Sources'?'Campaign sources':'Character collection';el('tagline').textContent=v==='Builder'?'Build an adventurer for your next session.':v==='Sources'?'Manage the options available at your table.':'Return to your adventurers and their sheets.';el('steps').hidden=v!=='Builder';el('steps').innerHTML=steps.map((s,i)=>'<button class="step '+(step===i?'active':'')+'" '+(step===i?'aria-current="step"':'')+'>'+icon(s)+' '+s+'</button>').join('');[...el('steps').children].forEach((b,i)=>b.onclick=()=>go(i));el('layout').classList.toggle('wideLayout',v!=='Builder');el('layout').style.marginTop=v==='Builder'?'':'20px';if(v==='Builder')builder();else if(v==='Sources')sources();else characters()}
-function ddbId(value){const v=value.trim();if(/^\d{1,16}$/.test(v))return v;try{const u=new URL(v);if(['dndbeyond.com','www.dndbeyond.com','ddb.ac','character-service.dndbeyond.com'].includes(u.hostname))return u.pathname.match(/\/(?:characters|character)\/(\d{1,16})(?:\/|$)/)?.[1]}catch{}}
-function loadCharacter(x){c={...fresh(),...x,id:uid()};save();el('modal').close();go(5);toast('Character imported as a new folio.')}
-function openImport(){el('dialogBody').innerHTML='<button class="close" aria-label="Close">×</button><div class="kicker">D&D Beyond</div><h2>Import character</h2><p class="sub">Paste a public character link or ID. For a premade adventurer, <a target="_blank" rel="noopener" href="https://www.dndbeyond.com/characters/premade">choose a D&D Beyond premade</a> and paste the resulting sheet link here.</p><form id="linkForm"><label>Character link or ID<input required id="ddbLink" placeholder="dndbeyond.com/characters/…"></label><div class="actions"><button class="primary">Import from D&D Beyond</button></div></form><hr class="divider"><label>Or import a file<input id="charFile" type="file" accept=".json,application/json"></label><p class="muted">Accepts D&D Beyond character JSON and exported Thereos folios.</p><p role="status" id="importStatus"></p>';const modal=el('modal');el('dialogBody').querySelector('.close').onclick=()=>modal.close();modal.showModal();const status=el('importStatus');el('linkForm').onsubmit=async e=>{e.preventDefault();const id=ddbId(el('ddbLink').value);if(!id){status.textContent='Enter a D&D Beyond character URL or numeric ID.';return}const b=e.target.querySelector('button');b.disabled=true;status.textContent='Reading public character…';try{const r=await fetch('/api/ddb/'+id);const data=await r.json();if(!r.ok)throw Error(data.error||'Character unavailable');if(modal.open&&status.isConnected)loadCharacter(InkImport.ddb(data))}catch(err){status.textContent=err.message+' Check character visibility or choose a JSON file.'}finally{b.disabled=false}};el('charFile').onchange=async e=>{try{const data=JSON.parse(await e.target.files[0].text());if(data.format==='thereos-folio-v1'){const x=data.character;if(!x||!Array.isArray(x.stats)||x.stats.length!==6||!x.stats.every(Number.isFinite)||!Array.isArray(x.classes)||!x.classes.length||!x.classes.every(a=>a&&typeof a.name==='string'&&Number.isInteger(a.level)&&a.level>0))throw Error('Invalid Thereos folio');loadCharacter(x)}else loadCharacter(InkImport.ddb(data))}catch(err){status.textContent=err.message}}}
+// Raw exports are kept separately from the editable localStorage roster.
+function ddbArchive(mode, key, value) {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('thereos-imports',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('characters');
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result;
+      try {
+        const tx=db.transaction('characters',mode==='put'?'readwrite':'readonly');
+        const store=tx.objectStore('characters');
+        const op=mode==='put'?store.put(value,key):store.get(key);
+        tx.oncomplete=()=>{db.close();resolve(op.result)};
+        tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||op.error)};
+      } catch(e){db.close();reject(e)}
+    };
+  });
+}
+function ddbId(value){
+  const v=value.trim();
+  if(/^[1-9]\d{0,18}$/.test(v))return v;
+  try {
+    const u=new URL(/^https?:\/\//i.test(v)?v:'https://'+v);
+    if(!['dndbeyond.com','www.dndbeyond.com','ddb.ac','character-service.dndbeyond.com'].includes(u.hostname))return;
+    return u.pathname.match(/\/(?:characters|character(?:\/v\d+\/character)?)\/([1-9]\d{0,18})(?:\/|$)/)?.[1];
+  }catch{}
+}
+async function loadCharacter(x){
+  const next={...fresh(),...x,id:uid()};
+  let archiveWarning='';
+  if(next.sourceRaw && !next.sourceRaw.archived){
+    const original=next.sourceRaw;
+    try {await ddbArchive('put',next.id,original);next.sourceRaw={archived:true,data:{id:original.data?.id??original.id??null}};}
+    catch {next.sourceRaw={archived:true,unavailable:true,data:{id:original.data?.id??original.id??null}};archiveWarning=' Original JSON could not be archived; keep your original file.';}
+  } else if(next.sourceRaw?.archived){next.sourceRaw={...next.sourceRaw,unavailable:true};}
+  c=next;save();el('modal').close();go(5);
+  toast((saveOkay?'Character imported as a new folio.':'Imported for this session. Export to keep your character.')+archiveWarning);
+}
+function decodeImported(raw){
+  let data;
+  try{data=JSON.parse(raw.replace(/^\uFEFF/,''))}catch{throw Error('Invalid JSON. Copy the full character response, not just a portion.');}
+  if(data?.format==='thereos-folio-v1'){
+    const x=data.character;
+    if(!x||!Array.isArray(x.stats)||x.stats.length!==6||!x.stats.every(Number.isFinite)||!Array.isArray(x.classes)||!x.classes.length||!x.classes.every(a=>a&&typeof a.name==='string'&&Number.isInteger(a.level)&&a.level>0))throw Error('Invalid Thereos folio');
+    return x;
+  }
+  return InkImport.ddb(data);
+}
+function openImport(){
+  el('dialogBody').innerHTML=`<button class="close" aria-label="Close">×</button><div class="kicker">D&D Beyond</div><h2>Import character</h2>
+  <p class="sub">Import a public character link, or use a character response from your signed-in browser. <a target="_blank" rel="noopener noreferrer" href="https://www.dndbeyond.com/characters/premade">Browse premade characters</a>.</p>
+  <form id="linkForm"><label>Character link or ID<input required id="ddbLink" placeholder="D&D Beyond URL or character ID"></label><div class="actions"><button class="primary">Import from D&D Beyond</button></div></form>
+  <p role="status" id="importStatus" aria-live="polite"></p><div id="ddbFallback" hidden><p class="sub">If direct import is blocked, open the character in your signed-in browser and use the Thereos Export browser helper, or copy the full character JSON from DevTools.</p><div class="actions"><a class="secondary" id="ddbSheet" target="_blank" rel="noopener noreferrer">Open character sheet</a><a class="secondary" id="ddbJSON" target="_blank" rel="noopener noreferrer">Try opening JSON</a></div></div>
+  <hr class="divider"><label>Paste character JSON<textarea id="ddbPaste" rows="4" placeholder="Paste the complete character response"></textarea></label><div class="actions"><button class="secondary" id="pasteImport">Import pasted JSON</button></div>
+  <hr class="divider"><label>Import a file<input id="charFile" type="file" accept=".json,.txt,application/json,text/plain"></label><p class="muted">Character JSON and Thereos folios stay in this browser. Do not paste cookies, tokens, or request headers.</p><p><a href="https://github.com/TheCrazy8/dnd-but-its-solid-guacamole" target="_blank" rel="noopener noreferrer">Browser helper and project instructions</a></p>`;
+  const modal=el('modal'),status=el('importStatus');let working=false;
+  el('dialogBody').querySelector('.close').onclick=()=>modal.close();modal.showModal();
+  const report=msg=>{if(status.isConnected)status.textContent=msg};
+  const showFallback=id=>{el('ddbSheet').href='https://www.dndbeyond.com/characters/'+id;el('ddbJSON').href='https://character-service.dndbeyond.com/character/v5/character/'+id+'?includeCustomItems=true';el('ddbFallback').hidden=false;};
+  async function run(task){if(working)return;working=true;const controls=[...modal.querySelectorAll('button:not(.close),input,textarea')];controls.forEach(n=>n.disabled=true);try{const x=await task();if(modal.open&&status.isConnected)await loadCharacter(x)}catch(err){report(err.message||'Import failed.')}finally{working=false;controls.forEach(n=>n.disabled=false)}}
+  el('linkForm').onsubmit=e=>{e.preventDefault();const id=ddbId(el('ddbLink').value);if(!id){report('Enter a valid D&D Beyond character link or numeric ID.');return;}showFallback(id);run(async()=>{report('Reading public character…');const r=await fetch('/api/ddb/'+id,{signal:AbortSignal.timeout(25000)});let data;try{data=await r.json()}catch{throw Error('The hosted importer returned a non-JSON response. Use the browser helper or paste JSON.');}if(!r.ok)throw Error((data.error||'Character unavailable')+(data.upstreamStatus?' (HTTP '+data.upstreamStatus+')':'')+'. Use the browser helper, paste JSON, or upload a file.');return InkImport.ddb(data)})};
+  el('pasteImport').onclick=()=>run(async()=>decodeImported(el('ddbPaste').value));
+  el('charFile').onchange=e=>{const file=e.target.files?.[0];if(file)run(async()=>decodeImported(await file.text()))};
+}
+
 document.querySelectorAll('[data-icon]').forEach(n=>n.innerHTML=icon(n.dataset.icon));document.querySelectorAll('[data-view]').forEach(n=>n.onclick=()=>view(n.dataset.view));el('brand').onclick=e=>{e.preventDefault();view('Builder')};el('import').onclick=openImport;view('Builder');save();if(!remote.length)sync();

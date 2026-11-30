@@ -72,22 +72,20 @@ function makeWorker(assets, snapshot) {
     return json(newest,200,{'cache-control':'public, max-age=300'});
   }
   async function importCharacter(id) {
+    const endpoint='https://character-service.dndbeyond.com/character/v5/character/'+id+'?includeCustomItems=true';
+    const fail=(error,status,upstreamStatus)=>json({error,...(upstreamStatus?{upstreamStatus}:{})},status);
     try {
-      const upstream = await fetch('https://character-service.dndbeyond.com/character/v5/character/' + id,{
-        headers:{Accept:'application/json'}, redirect:'error', signal:AbortSignal.timeout(12000)
-      });
-      if ([401,403,404].includes(upstream.status)) return json({error:'D&D Beyond could not share this character. Check the ID and its Public privacy setting, or import character JSON.'},upstream.status);
-      if (upstream.status === 429) return json({error:'D&D Beyond is receiving too many requests. Try again later or import character JSON.'},429);
-      if (!upstream.ok) throw new Error();
-      const character = await upstream.json();
-      if(character?.success===false || !character?.data?.name || !Array.isArray(character.data.classes)) {
-        return json({error:'D&D Beyond did not return a character sheet. Check the ID and visibility, or import character JSON.'},422);
-      }
+      const upstream=await fetch(endpoint,{headers:{Accept:'application/json'},redirect:'follow',signal:AbortSignal.timeout(20000)});
+      if([401,403,404].includes(upstream.status))return fail('D&D Beyond denied access or could not find the character. Check public visibility or use browser-assisted import.',upstream.status,upstream.status);
+      if(upstream.status===429)return fail('D&D Beyond is rate limiting requests. Use browser-assisted import or try later.',429,429);
+      if(!upstream.ok)return fail('D&D Beyond returned an upstream error.',502,upstream.status);
+      if(!(upstream.headers.get('content-type')||'').toLowerCase().includes('json'))return fail('D&D Beyond returned a non-JSON response.',502,upstream.status);
+      const character=await upstream.json();const data=character?.data??character;
+      if(character?.success===false||!data?.name||!Array.isArray(data.classes)||!Array.isArray(data.stats))return fail('D&D Beyond did not return a complete character sheet.',422,upstream.status);
       return json(character);
-    } catch {
-      return json({error:'D&D Beyond could not be reached. Try again or import character JSON.'},502);
-    }
+    }catch(err){return fail('D&D Beyond: '+(err?.name==='TimeoutError'||err?.name==='AbortError'?'request timed out':err?.name==='SyntaxError'?'invalid JSON response':'network request failed'),502);}
   }
+
   return {async fetch(request,env,ctx) {
     if(!['HEAD','GET'].includes(request.method)) return new Response(null,{status:405,headers:{allow:'GET, HEAD'}});
     const pathname = new URL(request.url).pathname;
