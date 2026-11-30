@@ -114,16 +114,16 @@
       const rows=(catalog||[]).filter(x=>x.kind===kind && filter(x));
       const existingNames=new Set(rows.map(x=>x.name));
       const list=[...rows,...fallback.filter(x=>!existingNames.has(x)).map(name=>({name,source:""}))].sort((a,b)=>a.name.localeCompare(b.name));
-      const matches=list.findIndex(x=>x.name===obj[key] && (!obj[sourceKey] || obj[sourceKey]===x.source));
+      const matches=list.findIndex(x=>x.name===obj[key] && (!obj[sourceKey] || obj[sourceKey]===x.source) && (kind!=="subclass" || !obj.subclassParentSource || obj.subclassParentSource===x.parentSource));
       const customId=key+"Custom";
       const custom=obj[customId] || (!!obj[key] && matches<0);
       const wrapper=el("div","build-picker");
-      const options=list.map((x,i)=>({label:x.name+(x.source?" · "+x.source:""),value:String(i)}));
+      const options=list.map((x,i)=>({label:x.name+(x.source?" · "+x.source:"")+(x.parentSource&&x.kind==="subclass"?" ("+x.parentSource+")":""),value:String(i)}));
       options.push({label:"Enter a custom "+label.toLowerCase(),value:"custom"});
       wrapper.append(field(label,select(options,custom?"custom":matches<0?"":String(matches),value=>{
         obj[customId]=value==="custom";
         const item=list[Number(value)];
-        obj[key]=value && value!=="custom"?item.name:""; obj[sourceKey]=value && value!=="custom"?item.source:"";
+        obj[key]=value && value!=="custom"?item.name:""; obj[sourceKey]=value && value!=="custom"?item.source:""; if(kind==="subclass")obj.subclassParentSource=value && value!=="custom"?(item.parentSource||""):"";
         after?.();refresh();
       })));
       if(custom) wrapper.append(field("Custom "+label.toLowerCase(),input(obj[key],v=>{obj[key]=v;notify();})));
@@ -135,7 +135,7 @@
       for(const choice of c.classes){
         for(const row of catalog){
           const matches=row.kind==='class' && row.name===choice.name && (!choice.nameSource || row.source===choice.nameSource)
-            || row.kind==='subclass' && row.parent===choice.name && row.name===choice.subclass && (!choice.subclassSource || row.source===choice.subclassSource);
+            || row.kind==='subclass' && row.parent===choice.name && (!choice.subclassParentSource || !row.parentSource || row.parentSource===choice.subclassParentSource) && row.name===choice.subclass && (!choice.subclassSource || row.source===choice.subclassSource);
           if(matches) for(const feature of row.features || []) if(feature.level<=choice.level) names.add(feature.name);
         }
       }
@@ -146,7 +146,7 @@
       c.classes.forEach((entry,i)=>{
         const group=el("div","class-row"); group.append(el("h4","",i?"Additional class":"Starting class"));
         const grid=el("div","grid build-grid");
-        grid.append(picker("class","Class",entry,"name",[...officialClasses,"Artificer","Pugilist","Gunslinger"],()=>true,()=>{entry.subclass="";entry.hitDie=null;entry.saveProficiencies="";entry.subclassCustom=false;entry.subclassSource="";}),
+        grid.append(picker("class","Class",entry,"name",[...officialClasses,"Artificer","Pugilist","Gunslinger"],()=>true,()=>{entry.subclass="";entry.hitDie=null;entry.saveProficiencies="";entry.subclassCustom=false;entry.subclassSource="";entry.subclassParentSource="";}),
         field("Class level",input(entry.level,v=>{
           entry.level=Number(v)||1; c.level=c.classes.reduce((sum,k)=>sum+Number(k.level),0); refresh();
         },{number:true,min:1,max:20})));
@@ -234,7 +234,11 @@
       }
       function catalogAdder(parent,label,kind,key){
         const rows=(catalog||[]).filter(x=>x.kind===kind);
-        if(rows.length) parent.append(field(label,select(rows.map((r,i)=>({label:r.name+(r.source?" · "+r.source:""),value:String(i)})),"",i=>{if(i!=="") appendLine(key,rows[Number(i)].name);},"Choose from catalog")));
+        if(!rows.length)return;
+        const wrapper=el("div","build-picker"),query=el("input"),sel=el("select"),hint=el("p","muted");
+        query.type="search";query.placeholder="Search name or source";
+        function update(){const q=query.value.trim().toLowerCase();const matches=rows.filter(r=>[r.name,r.source,r.level??""].join(" ").toLowerCase().includes(q));sel.replaceChildren(new Option("Choose from catalog",""));for(const r of matches.slice(0,100)){const index=rows.indexOf(r);sel.add(new Option(r.name+" · "+r.source+(r.variantTemplate?" (template)":""),String(index)));}hint.textContent=matches.length+" matches"+(matches.length>100?" · refine your search to see more":"");}
+        query.oninput=update;sel.onchange=()=>{if(sel.value!==""){const r=rows[Number(sel.value)];appendLine(key,r.name+" ["+r.source+"]");}};wrapper.append(field(label,query),sel,hint);parent.append(wrapper);update();
       }
       catalogAdder(gear,"Add an item","item","equipment");
       gear.append(field("Gear and currency",input(c.equipment,v=>simple("equipment",v),{area:true,placeholder:"Add equipment, quantities, and coins"})));root.append(gear);

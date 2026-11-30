@@ -2,74 +2,13 @@ import {mkdir, readdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const dataRoot = 'https://raw.githubusercontent.com/5etools-mirror-3/5etools-src/main/data/';
-const classes = 'barbarian bard cleric druid fighter monk paladin ranger rogue sorcerer warlock wizard'.split(' ');
-const dataPaths = ['backgrounds.json','races.json','feats.json','items-base.json','items.json','spells/spells-xphb.json',
-  ...classes.map(name => 'class/class-' + name + '.json')];
-
-async function catalogFromSource() {
-  const kinds = {class:'class',subclass:'subclass',race:'species',background:'background',feat:'feat',spell:'spell',item:'item',baseitem:'item'};
-  const choices = new Map();
-  const paths = [...dataPaths];
-  async function consume() {
-    while(paths.length) {
-      const file = paths.shift();
-      const res = await fetch(dataRoot + file, {signal:AbortSignal.timeout(17000)});
-      if (!res.ok) throw new Error('Catalog source unavailable (' + res.status + ').');
-      const data = await res.json();
-      for (const [key,kind] of Object.entries(kinds)) {
-        for(const record of data[key] || []) {
-          if(record.source !== 'XPHB' || typeof record.name !== 'string') continue;
-          const row = {kind,name:record.name,source:'XPHB'};
-          if (kind === 'subclass') row.parent = record.className;
-          if (kind === 'class' || kind === 'subclass') {
-            const entries = kind === 'class' ? data.classFeature : data.subclassFeature;
-            row.features = (entries || []).filter(f => f.source === 'XPHB' &&
-              f.className === (kind === 'class' ? row.name : row.parent) &&
-              (kind === 'class' || f.subclassShortName === record.shortName))
-              .map(f => ({name:f.name,level:f.level}));
-          }
-          if (kind === 'feat' && record.prerequisite) row.prerequisite = record.prerequisite;
-          if (kind === 'spell') row.level = record.level;
-          if (kind === 'feat' && record.category) row.category = record.category;
-          choices.set([kind,row.parent || '',row.name].join('|'),row);
-        }
-      }
-    }
-  }
-  await Promise.all([consume(),consume(),consume()]);
-  const rows = [...choices.values()];
-  for (const kind of ['class','subclass','species','background','feat','spell','item']) {
-    if (!rows.some(row=>row.kind===kind)) throw new Error('Source dataset is incomplete.');
-  }
-  return rows.sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name));
-}
+import {catalogFromSource} from './catalog-loader.mjs';
 
 function makeWorker(assets, snapshot) {
   const json = (value, status=200, headers={}) => Response.json(value,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff',...headers}});
-  let newest = snapshot;
-  let validUntil = 0;
-  let pending;
-  async function refresh(cache, key) {
-    const rows = await catalogFromSource();
-    newest = rows;
-    validUntil = Date.now() + 86400000;
-    const response = json(rows,200,{'cache-control':'public, max-age=86400'});
-    if (cache) await cache.put(key,response.clone());
-    return response;
-  }
-  async function catalog(request,ctx) {
-    const key = new URL('/api/catalog',request.url).href;
-    const cache = globalThis.caches?.default;
-    const cached = cache && await cache.match(key);
-    if(cached) return cached;
-    if (Date.now() >= validUntil && !pending) {
-      pending = refresh(cache,key).catch(()=>{
-        validUntil = Date.now() + 60000;
-      }).finally(()=>{ pending = null; });
-      if (ctx?.waitUntil) ctx.waitUntil(pending);
-    }
-    return json(newest,200,{'cache-control':'public, max-age=300'});
+  // The complete catalog is built once, rather than issuing dozens of requests per visitor.
+  async function catalog() {
+    return json(snapshot,200,{'cache-control':'public, max-age=300'});
   }
   async function importCharacter(id) {
     const endpoint='https://character-service.dndbeyond.com/character/v5/character/'+id+'?includeCustomItems=true';
@@ -127,9 +66,7 @@ async function loadAssets(directory, prefix='') {
 
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)),'dist');
 const [snapshot,assets] = await Promise.all([catalogFromSource(),loadAssets(dist)]);
-const bundle = 'const dataRoot=' + JSON.stringify(dataRoot) + ';\nconst dataPaths=' + JSON.stringify(dataPaths)
-  + ';\n' + catalogFromSource.toString() + '\n' + makeWorker.toString()
-  + '\nexport default makeWorker(' + JSON.stringify(assets) + ',' + JSON.stringify(snapshot) + ');\n';
+const bundle = makeWorker.toString() + '\nexport default makeWorker(' + JSON.stringify(assets) + ',' + JSON.stringify(snapshot) + ');\n';
 await mkdir(path.join(dist,'server'),{recursive:true});
 await writeFile(path.join(dist,'server','index.js'),bundle);
 console.log('Packed ' + Object.keys(assets).length + ' assets and ' + snapshot.length + ' verified 5etools catalog choices.');
