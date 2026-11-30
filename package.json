@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"build":"node pack.mjs","dev":"node preview.mjs"}}
