@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const abilities = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"];
+  const abilities = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma", "Honor", "Sanity"];
   const skills = ["Acrobatics","Animal Handling","Arcana","Athletics","Deception","History","Insight","Intimidation","Investigation","Medicine","Nature","Perception","Performance","Persuasion","Religion","Sleight of Hand","Stealth","Survival"];
   const costs = [0,1,2,3,4,5,7,9];
   const kits = {
@@ -48,9 +48,25 @@
   const subclasses = ["Berserker","College of Lore","Life Domain","Circle of the Land","Champion","Warrior of the Open Hand","Oath of Devotion","Hunter","Thief","Draconic Sorcery","Fiend Patron","Evoker"];
   const subclassByClass = Object.fromEntries(officialClasses.map((k,i)=>[k,subclasses[i]]));
   const species = ["Aasimar","Dragonborn","Dwarf","Elf","Gnome","Goliath","Halfling","Human","Orc","Tiefling"];
-  const spent = c => (c.stats || []).reduce((s,v)=>s+(costs[v-8] ?? 0),0);
+  // Campaign ability scores: keep six standard array entries for DDB compatibility.
+  const pointBudget = 33;
+  const extraKeys = ["honor","sanity"];
+  const extraDefault = c => c.sourceRaw ? 10 : 8;
+  const baseScore = (c,i) => {
+    const value = i<6 ? c.stats?.[i] : c[extraKeys[i-6]];
+    return value===null || value===undefined || value==="" ? (i<6?8:extraDefault(c)) : Number(value);
+  };
+  const setBase = (c,i,value) => { if(i<6)c.stats[i]=value;else c[extraKeys[i-6]]=value; };
+  const normalizeExtras = c => { for(let i=6;i<8;i++)setBase(c,i,baseScore(c,i));return c; };
+  const pointCost = value => Number.isInteger(value) && value>=8 && value<=15 ? costs[value-8] : null;
+  const spent = c => abilities.reduce((sum,_,i)=>sum+(pointCost(baseScore(c,i))??0),0);
+  const invalidBases = c => abilities.filter((_,i)=>pointCost(baseScore(c,i))===null);
+  const canBuy = (c,i,value) => {
+    const next=pointCost(value), old=pointCost(baseScore(c,i))??0;
+    return next!==null && (next<=old || spent(c)-old+next<=pointBudget);
+  };
   const signed = v => v >= 0 ? "+"+v : String(v);
-  const effective = (c,i) => c.statOverrides?.[i] ?? (Number(c.stats?.[i] ?? 8)+Number(c.bonuses?.[i] ?? 0));
+  const effective = (c,i) => i<6 ? (c.statOverrides?.[i] ?? (baseScore(c,i)+Number(c.bonuses?.[i]??0))) : baseScore(c,i);
   const imported = c => Boolean(c.sourceRaw);
   const backgroundRules = c => (!c.backgroundSource || c.backgroundSource==="XPHB") && Object.hasOwn(origins,c.background) ? origins[c.background] : null;
   const finalSkills = c => [...new Set([...(c.skills || []), ...(!imported(c) ? backgroundRules(c)?.skills || [] : [])])];
@@ -61,7 +77,8 @@
     if (!c.classes?.length || c.classes.some(k=>!k.name?.trim())) items.push("Choose a class for each level allocation.");
     if (c.classes?.some(k=>k.name && k.level>=3 && !k.subclass)) items.push("Choose the subclass for each class with 3 or more levels, if applicable.");
     if (!c.species || !c.background) items.push("Choose a species and a background.");
-    if (!imported(c) && spent(c)!==27) items.push("Allocate all 27 point-buy points.");
+    if (!imported(c) && invalidBases(c).length) items.push("Set every base score to 8–15: "+invalidBases(c).join(", ")+".");
+    if (!imported(c) && spent(c)!==pointBudget) items.push("Allocate all 33 point-buy points across eight abilities.");
     if (!imported(c) && (c.bonuses || []).reduce((s,v)=>s+Number(v),0)!==3) items.push("Assign three background ability increases.");
     if (!imported(c) && backgroundRules(c) && (c.bonuses || []).some((v,i)=>v && !backgroundRules(c).scores.includes(i))) items.push("Reassign ability increases to the abilities listed for this background.");
     if (!finalSkills(c).length) items.push("Select your skill proficiencies.");
@@ -192,36 +209,39 @@
     }
     function abilityStep() {
       const isImport=imported(c);
-      const p=panel(isImport?"Imported ability scores":"Point buy",isImport?"Imported bonuses and overrides are shown separately. Review conditional effects on the original sheet.":"Distribute 27 points among your six base scores. A score of 14 costs 7 points and a score of 15 costs 9.");
-      if(!isImport) p.append(el("strong","balance",(27-spent(c))+" points available"));
+      const p=panel(isImport?"Imported ability scores":"Point buy · 8 ability scores",isImport?"Imported bonuses and overrides are shown separately. Set Honor and Sanity for this campaign; D&D Beyond does not provide these scores.":"Distribute 33 points among Strength, Dexterity, Constitution, Intelligence, Wisdom, Charisma, Honor and Sanity. All eight use the same 8–15 cost table.");
+      if(!isImport){
+        const remaining=pointBudget-spent(c);
+        p.append(el("strong","balance",remaining>=0?remaining+" points available":(-remaining)+" points over budget"));
+        if(invalidBases(c).length)p.append(el("p","error","Choose a base score from 8–15 for: "+invalidBases(c).join(", ")+". Existing out-of-range scores are not changed automatically."));
+      }
       const allowed=backgroundRules(c)?.scores;
-      if(!isImport) p.append(el("p","muted","Background increases · Choose +2 and +1, or three +1s."+(allowed?" Eligible abilities: "+allowed.map(i=>abilities[i]).join(", ")+".":" Use the abilities granted by your background.")));
+      if(!isImport)p.append(el("p","muted","Background increases · Choose +2 and +1, or three +1s for the six standard abilities only."+(allowed?" Eligible abilities: "+allowed.map(i=>abilities[i]).join(", ")+".":" Use the abilities granted by your background.")));
       const list=el("div","ability-grid");
       abilities.forEach((a,i)=>{
         const row=el("div","ability-row");row.append(el("h4","",a));
-        const base=Number(c.stats[i]);
-        if(isImport) row.append(field("Base",input(base,v=>{if(v!=="") c.stats[i]=v;refresh();},{number:true,min:1,max:30})));
+        const base=baseScore(c,i);
+        if(isImport) row.append(field("Base",input(base,v=>{if(v!=="")setBase(c,i,v);refresh();},{number:true,min:1,max:30})));
         else {
-          const sel=select(costs.map((cost,j)=>({label:(j+8)+"  ("+cost+" pt)",value:String(j+8)})),String(base),v=>{if(v) c.stats[i]=Number(v);refresh();});
-          for(const opt of sel.options) opt.disabled=!opt.value || spent(c)-(costs[base-8]??0)+(costs[Number(opt.value)-8]??0)>27;
+          const valid=pointCost(base)!==null;
+          const sel=select(costs.map((cost,j)=>({label:(j+8)+"  ("+cost+" pt)",value:String(j+8)})),valid?String(base):"",v=>{if(v && canBuy(c,i,Number(v)))setBase(c,i,Number(v));refresh();},valid?"Choose a score":"Current: "+base+" · choose 8–15");
+          for(const opt of sel.options)opt.disabled=!opt.value || !canBuy(c,i,Number(opt.value));
           row.append(field("Base",sel));
         }
-        if(isImport) {
+        if(i>=6){
+          row.append(el("span","muted","Campaign ability"));
+        } else if(isImport){
           row.append(field("Bonus",input(c.bonuses[i],v=>{c.bonuses[i]=Number(v)||0;refresh();},{number:true})),field("Override",input(c.statOverrides?.[i],v=>{c.statOverrides||=Array(6).fill(null);c.statOverrides[i]=v===""?null:Number(v);refresh();},{number:true,min:1,max:30})));
         } else {
-          const used=c.bonuses.reduce((s,n)=>s+Number(n),0)-Number(c.bonuses[i]);
-          const bonus=select(["0","1","2"],String(c.bonuses[i]),v=>{c.bonuses[i]=Number(v);refresh();});
-          for(const op of bonus.options) op.disabled=!op.value || Number(op.value)+used>3 || (Number(op.value)>0 && allowed && !allowed.includes(i));
+          const used=c.bonuses.slice(0,6).reduce((s,n)=>s+Number(n),0)-Number(c.bonuses[i]);
+          const bonus=select(["0","1","2"],String(c.bonuses[i]),v=>{if(v!=="")c.bonuses[i]=Number(v);refresh();});
+          for(const op of bonus.options)op.disabled=!op.value || Number(op.value)+used>3 || (Number(op.value)>0 && allowed && !allowed.includes(i));
           row.append(field("Background",bonus));
         }
         const final=effective(c,i);
         row.append(el("strong","ability-result",final+" ("+signed(Math.floor((final-10)/2))+")"));list.append(row);
       });
       p.append(list);root.append(p);
-      const extras=panel("Campaign abilities","Honor and Sanity are tracked separately from the 27-point pool.");
-      const g=el("div","grid build-grid");
-      ["honor","sanity"].forEach(k=>g.append(field(k[0].toUpperCase()+k.slice(1),input(c[k],v=>simple(k,v),{number:true,min:1,max:30,placeholder:"DM assigned"}))));
-      extras.append(g);root.append(extras);
     }
     function loadoutStep() {
       const gear=panel("Equipment");
@@ -273,7 +293,7 @@
         }
       }
       pair("Ability scores",abilities.map((a,i)=>{const n=effective(c,i);return a.slice(0,3).toUpperCase()+" "+n+" ("+signed(Math.floor((n-10)/2))+")";}).join("   ·   "));
-      pair("Honor",c.honor);pair("Sanity",c.sanity);pair("Skills",finalSkills(c).join(", "));
+      pair("Skills",finalSkills(c).join(", "));
       pair("Feats",[...new Set([originFeat(c),...(c.feats||[])].filter(Boolean))].join(", "));
       pair("Heritage",c.heritage);pair("Languages",c.languagesText??(Array.isArray(c.languages)?c.languages.join(", "):c.languages));
       pair("Granted class features",grantedFeatures().join(", "));pair("Features and choices",c.featuresText);pair("Equipment",c.equipment);pair("Spells",c.spells);pair("Notes",c.notes);
@@ -288,4 +308,5 @@
   window.drawStep=drawStep;
   window.buildIssues=issues;
   window.buildAbility=effective;
+  window.normalizeCampaignAbilities=normalizeExtras;
 })();
