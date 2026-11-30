@@ -1,5 +1,22 @@
-// Build-time index of player-facing 5etools data. No book text is bundled.
+﻿// Build-time index of player-facing 5etools data. No book text is bundled.
 export const dataRoot = 'https://raw.githubusercontent.com/5etools-mirror-3/5etools-src/main/data/';
+
+// Compact structured roll metadata; do not bundle sourcebook descriptions.
+function rollMetadata(r,type){
+  const ab=['str','dex','con','int','wis','cha'];
+  const dice=/^(?:\d{1,3}d\d{1,4})(?:[+-]\d+)?$/i;
+  if(type==='item'||type==='baseitem'){
+    if(typeof r.dmg1!=='string'||!dice.test(r.dmg1))return;
+    return {damage:r.dmg1,damageType:r.dmgType,category:r.weaponCategory,ability:typeof r.type==='string'&&r.type.split('|')[0]==='R'?1:0,finesse:Array.isArray(r.property)&&r.property.some(p=>typeof p==='string'&&p.split('|')[0]==='F'),magic:Number(r.bonusWeapon)||0,range:typeof r.range==='string'?r.range:undefined};
+  }
+  if(type==='spell'){
+    const found=new Map();
+    function visit(x){if(typeof x==='string'){for(const m of x.matchAll(/\{@(?:damage|dice) ([^}]+)\}/g)){const formula=m[1].split('|')[0].replace(/\s/g,'');if(dice.test(formula)&&!found.has(formula))found.set(formula,{formula,label:'Dice'});}}else if(Array.isArray(x))x.forEach(visit);else if(x&&typeof x==='object')Object.values(x).forEach(visit);}
+    visit(r.entries);
+    return {attack:Array.isArray(r.spellAttack)&&r.spellAttack.length>0,save:Array.isArray(r.savingThrow)?r.savingThrow.map(a=>ab.includes(a)?a.toUpperCase():a).join('/'):undefined,damage:[...found.values()].slice(0,8)};
+  }
+}
+
 export async function catalogFromSource({root=dataRoot, fetcher=globalThis.fetch, concurrency=6}={}) {
   async function get(file) {
     let last;
@@ -35,6 +52,7 @@ export async function catalogFromSource({root=dataRoot, fetcher=globalThis.fetch
       const source=r.source||r.inherits?.source||r._copy?.source;
       if(typeof r.name!=='string'||!r.name.trim()||typeof source!=='string')continue;
       const row={kind,name:r.name,source};
+      const roll=rollMetadata(r,type);if(roll)row.roll=roll;
       if(type==='subclass'){row.parent=r.className;row.parentSource=r.classSource;row.shortName=r.shortName||r.name;}
       if(type==='subrace'){const parent=r.raceName||r._copy?.raceName;row.parent=parent;row.parentSource=r.raceSource||r._copy?.raceSource;if(parent)row.name=parent+' ('+r.name+')';}
       if(type==='class'&&Number.isInteger(r.hd?.faces))row.hitDie=r.hd.faces;
@@ -62,3 +80,4 @@ export async function catalogFromSource({root=dataRoot, fetcher=globalThis.fetch
   for(const kind of ['class','subclass','species','background','feat','spell','item'])if(!result.some(r=>r.kind===kind))throw Error('Incomplete catalog: missing '+kind);
   return result.sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name)||(Number(b.source==='XPHB')-Number(a.source==='XPHB'))||a.source.localeCompare(b.source)||String(a.parentSource||'').localeCompare(String(b.parentSource||'')));
 }
+

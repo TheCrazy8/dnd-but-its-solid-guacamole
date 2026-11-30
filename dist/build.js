@@ -308,5 +308,6 @@
   window.drawStep=drawStep;
   window.buildIssues=issues;
   window.buildAbility=effective;
+  window.buildFinalSkills=finalSkills;
   window.normalizeCampaignAbilities=normalizeExtras;
 })();
